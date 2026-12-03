@@ -45,17 +45,43 @@ class Json
     }
 
     /**
-     * A request sent by a page of this shop: its Origin (or, without one, its Referer) is the shop's host. Stops a
-     * page of another site from making the visitor's browser send it.
+     * A request sent by a page of this shop: its Origin (or, without one, its Referer) is one of the shop's domains.
+     * Stops a page of another site from making the visitor's browser send it.
+     *
+     * @param list<string> $shopDomains the shop's domain and SSL domain, as PrestaShop keeps them (with a port when
+     *                                  the shop is served on one that is not standard)
      */
-    public static function fromThisShop(string $shopHost): bool
+    public static function fromThisShop(array $shopDomains): bool
     {
         $origin = isset($_SERVER['HTTP_ORIGIN']) ? (string) $_SERVER['HTTP_ORIGIN'] : '';
         if ($origin === '' || $origin === 'null') {
             $origin = isset($_SERVER['HTTP_REFERER']) ? (string) $_SERVER['HTTP_REFERER'] : '';
         }
-        $host = (string) parse_url($origin, PHP_URL_HOST);
 
-        return $host !== '' && strcasecmp($host, $shopHost) === 0;
+        return self::sameShop($origin, $shopDomains);
+    }
+
+    /**
+     * Whether a URL is of one of the shop's domains: the same host and the same port (a domain without a port matches
+     * the standard ones, 80 and 443).
+     *
+     * @param list<string> $shopDomains
+     */
+    public static function sameShop(string $url, array $shopDomains): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        if ($host === '') {
+            return false;
+        }
+        $port = parse_url($url, PHP_URL_PORT);
+        $authority = $port ? $host . ':' . $port : $host;
+        foreach ($shopDomains as $domain) {
+            $domain = strtolower(trim((string) $domain));
+            if ($domain !== '' && ($domain === $authority || (!$port && $domain === $host))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

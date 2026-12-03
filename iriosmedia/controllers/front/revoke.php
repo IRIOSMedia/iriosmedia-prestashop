@@ -31,7 +31,7 @@ class IriosmediaRevokeModuleFrontController extends ModuleFrontController
     public function displayAjax()
     {
         if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST'
-            || !Json::fromThisShop((string) $this->context->shop->domain_ssl ?: (string) $this->context->shop->domain)) {
+            || !Json::fromThisShop([(string) $this->context->shop->domain_ssl, (string) $this->context->shop->domain])) {
             Json::send(['recorded' => false], 403);
 
             return;
