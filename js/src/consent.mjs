@@ -1,0 +1,145 @@
+import { cfg } from './config.mjs';
+import { refresh } from './context.mjs';
+
+// ---- Consent ------------------------------------------------------------------------------------------------------
+//
+// PrestaShop has no cookie notice of its own, so the shopper's answer is always read in the browser and kept in the
+// irios_consent cookie ("1" or "0"), which the store reads too (visitor context, the order, the customer's last
+// answer). Two ways to hear it, besides "always":
+//
+// - google_consent_mode: the store's cookie module sets Google Consent Mode v2 (gtag('consent', 'default' | 'update',
+//   {...}), kept in window.dataLayer). Yes = ad_storage granted and neither ad_user_data nor ad_personalization
+//   denied (when the module does not set those two, ad_storage decides). Only an "update" (the shopper's answer)
+//   changes a stored answer: many modules set "denied" as the default on every page before they apply the answer they
+//   kept, and that is not the shopper saying no.
+// - external: the consent platform calls window.IriosPrestaShop.setConsent(true | false).
+
+/**
+ * For "external": the consent platform calls it when the shopper decides. Stores the irios_consent cookie and applies
+ * it.
+ */
+export function setConsent( granted ) {
+	if ( cfg.consentMode === 'external' && storeConsent( granted ) ) {
+		refresh();
+	}
+}
+
+/** Stores the answer in the irios_consent cookie; false if it does not apply or did not change. */
+export function storeConsent( granted ) {
+	if ( cfg.consentMode !== 'external' && cfg.consentMode !== 'google_consent_mode' ) {
+		return false;
+	}
+	var value = granted ? '1' : '0';
+	if ( storedConsent() === value && cfg.consentMode === 'google_consent_mode' ) {
+		return false;
+	}
+	var secure = window.location.protocol === 'https:' ? '; Secure' : '';
+	document.cookie = cfg.consentCookie + '=' + value + '; Max-Age=31536000; path=/; SameSite=Lax' + secure;
+	return true;
+}
+
+/** The irios_consent cookie: "1", "0" or null. */
+export function storedConsent() {
+	var match = new RegExp( '(?:^|;\\s*)' + ( cfg.consentCookie || 'irios_consent' ) + '=([^;]*)' ).exec( document.cookie );
+	return match && ( match[ 1 ] === '1' || match[ 1 ] === '0' ) ? match[ 1 ] : null;
+}
+
+/**
+ * Calls made before this script loaded, kept by the inline queue the page prints in its <head>
+ * (Storefront::QUEUE_SCRIPT): [[name, args]]. Only the queue's own object counts, never another copy of this script.
+ */
+export function earlyCalls() {
+	var early = window.IriosPrestaShop;
+	return early && early._queued === true && Array.isArray( early._queue ) ? early._queue.slice() : [];
+}
+
+/** The visitor context request the inline queue started from the <head> (a promise), if any. */
+export function earlyContext() {
+	var early = window.IriosPrestaShop;
+	return early && early._queued === true && early._context && typeof early._context.then === 'function' ? early._context : null;
+}
+
+// ---- Google Consent Mode v2 ---------------------------------------------------------------------------------------
+
+export var gcm = { layer: null, read: 0, defaults: {}, updates: {}, updated: false };
+
+/** A consent command of dataLayer (gtag pushes its arguments object; some modules push an array): [type, params]. */
+function consentCommand( entry ) {
+	if ( ! entry || typeof entry !== 'object' || entry[ 0 ] !== 'consent' ) {
+		return null;
+	}
+	var type = entry[ 1 ];
+	var params = entry[ 2 ];
+	return ( type === 'default' || type === 'update' ) && params && typeof params === 'object' ? [ type, params ] : null;
+}
+
+var SIGNALS = [ 'ad_storage', 'ad_user_data', 'ad_personalization' ];
+
+/**
+ * Reads the consent commands added to dataLayer since the last time. A default for some regions only counts as if
+ * it were for everyone when it denies: the most restrictive reading.
+ */
+export function readConsentMode() {
+	var layer = window.dataLayer;
+	if ( ! Array.isArray( layer ) ) {
+		return;
+	}
+	if ( layer !== gcm.layer ) {
+		gcm.layer = layer; // a new dataLayer (a module replaced it): read from its start
+		gcm.read = 0;
+	}
+	for ( ; gcm.read < layer.length; gcm.read++ ) {
+		var command = consentCommand( layer[ gcm.read ] );
+		if ( ! command ) {
+			continue;
+		}
+		SIGNALS.forEach( function ( signal ) {
+			var value = command[ 1 ][ signal ];
+			if ( value !== 'granted' && value !== 'denied' ) {
+				return;
+			}
+			if ( command[ 0 ] === 'update' ) {
+				gcm.updates[ signal ] = value;
+				gcm.updated = true;
+			} else if ( gcm.defaults[ signal ] !== 'denied' ) {
+				gcm.defaults[ signal ] = value;
+			}
+		} );
+	}
+}
+
+/** The answer of Google Consent Mode: true, false, or null while there is none. */
+export function consentModeAnswer() {
+	var merged = {};
+	SIGNALS.forEach( function ( signal ) {
+		merged[ signal ] = gcm.updates[ signal ] || gcm.defaults[ signal ];
+	} );
+	if ( ! merged.ad_storage ) {
+		return null;
+	}
+	return merged.ad_storage === 'granted' && merged.ad_user_data !== 'denied' && merged.ad_personalization !== 'denied';
+}
+
+/**
+ * Applies what Google Consent Mode says: the shopper's answer (an update) always; a default only when it grants and
+ * there is no stored answer yet (a store whose default grants, outside the EU). A default that denies is not an
+ * answer. Returns whether the stored answer changed.
+ */
+export function applyConsentMode() {
+	readConsentMode();
+	var answer = consentModeAnswer();
+	if ( answer === null || ( ! gcm.updated && ( answer === false || storedConsent() !== null ) ) ) {
+		return false;
+	}
+	return storeConsent( answer );
+}
+
+if ( cfg && cfg.consentMode === 'google_consent_mode' ) {
+	// dataLayer.push is wrapped by Google's own scripts too: new commands are read every second, which also catches
+	// a module that replaces dataLayer
+	window.setInterval( function () {
+		if ( applyConsentMode() ) {
+			refresh();
+		}
+	}, 1000 );
+}

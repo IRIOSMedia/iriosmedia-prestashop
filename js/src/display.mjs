@@ -1,0 +1,328 @@
+import { adInfoButton } from './ad-info.mjs';
+import { auctionLanguage, cfg, onPrestaShop, selector } from './config.mjs';
+import { loadLoader } from './scripts.mjs';
+import { findGrid, holdsItem } from './search-ads.mjs';
+import { adUser } from './session.mjs';
+
+// ---- Display (image and video) ----------------------------------------------------------------------------------
+//
+// Placements of "Display (Image and Video)": at the automatic positions of the common catalog (category: above the
+// products, inside the grid after product N, after the products, sidebar; product page: before the description,
+// before the related products) and wherever a placement is placed by hand: the module's widget in a template
+// ({widget name='iriosmedia' tag='…'}) or an element <div data-irios-display="…"></div> in any HTML content, with an
+// optional page type for pages the module does not classify (data-page-type, data-irios-page-type). The home page has
+// no automatic position: every home page is different, so its placements (home-main, home-secondary…) are placed by
+// hand. One auction with
+// every ad unit of the page and the page as context; the loader renders an image or a video player depending on the
+// ad unit type, into the slot of the <script> that calls render() (document.currentScript). Only placements for this
+// device (desktop from 768 px).
+
+export var DESKTOP_FROM = 768;
+export var CATEGORY_POSITIONS = [ 'category_sidebar', 'category_before_products', 'category_in_grid', 'category_after_products' ];
+export var PRODUCT_POSITIONS = [ 'product_before_description', 'product_before_related' ];
+export var SIDEBAR_SELECTOR = selector( 'sidebar', '#left-column' );
+export var LISTING_CONTROLS_SELECTOR = selector( 'listingControls', '.pagination, .products__pagination, #js-product-list-bottom, .up' );
+export var PRODUCT_TABS_SELECTOR = selector( 'productTabs', '.product-page .tabs, #product .tabs, #product_accordion, .product__accordion' );
+export var RELATED_SELECTOR = selector( 'related', '.product-accessories, .featured-products, .product-accessories__list' );
+/** Placements placed by hand: the widget, or an element with data-irios-display in any HTML content */
+export var MANUAL_SELECTOR = '.irios-display[data-tag], [data-irios-display]';
+export function forThisDevice( device ) {
+	return ! device || device === 'all' || ( window.innerWidth >= DESKTOP_FROM ) === ( device === 'desktop' );
+}
+
+export function displaySlot( row ) {
+	var slot = document.createElement( 'div' );
+	slot.className = 'irios-banner';
+	slot.setAttribute( 'data-tag', row.tag );
+	slot.setAttribute( 'data-ad-unit', String( row.id ) );
+	slot.setAttribute( 'data-auth', row.auth );
+	slot.setAttribute( 'data-type', row.type === 'video' ? 'video' : 'banner' );
+	// No room until IRIOS returns an ad (labelDisplay): an empty slot leaves no gap
+	slot.style.cssText = 'display:flex;flex-direction:column;align-items:center;clear:both;margin:0;';
+	return slot;
+}
+
+/** Spot inside the grid after its Nth product: an item the full width of the grid (not in place of a product). */
+export function inGridTarget( existing ) {
+	var grid = findGrid();
+	if ( ! grid ) {
+		return null;
+	}
+	var products = Array.prototype.filter.call( grid.children, holdsItem );
+	var after = products[ Math.min( Number( cfg.displayInGridAfter ) || 6, products.length ) - 1 ];
+	if ( ! after || after === products[ products.length - 1 ] ) {
+		return null; // fewer products than N: there is no "inside" the grid
+	}
+	var item = existing || document.createElement( grid.tagName === 'UL' || grid.tagName === 'OL' ? 'li' : 'div' );
+	if ( ! existing ) {
+		item.className = 'irios-banner-grid-item';
+		// Full width in Classic's Bootstrap row (flex) and in Hummingbird's CSS grid
+		item.style.cssText = 'grid-column:1/-1;width:100%;flex:0 0 100%;max-width:100%;float:none;clear:both;list-style:none;';
+		inGrid.holder = item;
+	}
+	grid.insertBefore( item, after.nextSibling );
+	return { parent: item, before: null };
+}
+
+/** The banner inside the grid, to put it back when the listing is redrawn */
+export var inGrid = { holder: null };
+
+/** Where an automatic position goes on this page, or null if the theme has no such spot. */
+export function positionTarget( position ) {
+	if ( position === 'category_sidebar' ) {
+		// At the end of the sidebar, below the layered navigation: the filters stay where the shopper expects them
+		var sidebar = document.querySelector( SIDEBAR_SELECTOR );
+		return sidebar && { parent: sidebar, before: null };
+	}
+	if ( position === 'category_before_products' ) {
+		// Right above the products, after the top toolbar (count and sorting): the opposite of category_after_products
+		var first = findGrid();
+		var listing = first && ( first.closest( '#js-product-list' ) || first );
+		return listing && { parent: listing.parentNode, before: listing };
+	}
+	if ( position === 'category_in_grid' ) {
+		return inGridTarget();
+	}
+	if ( position === 'category_after_products' ) {
+		var grid = findGrid();
+		var after = grid && ( grid.closest( '#js-product-list' ) || grid );
+		while ( after && after.nextElementSibling && after.nextElementSibling.matches( LISTING_CONTROLS_SELECTOR ) ) {
+			after = after.nextElementSibling;
+		}
+		return after && { parent: after.parentNode, before: after.nextSibling };
+	}
+	if ( position === 'product_before_description' ) {
+		var tabs = Array.prototype.find.call( document.querySelectorAll( PRODUCT_TABS_SELECTOR ), function ( el ) {
+			return ! el.closest( RELATED_SELECTOR );
+		} );
+		return tabs && { parent: tabs.parentNode, before: tabs };
+	}
+	if ( position === 'product_before_related' ) {
+		var related = document.querySelector( RELATED_SELECTOR );
+		return related && { parent: related.parentNode, before: related };
+	}
+	return null;
+}
+
+export var displayPlaced = false;
+
+/** Page types a placement placed by hand may set on pages the module does not classify */
+export var PAGE_TYPES = [ 'HOMEPAGE', 'MERCHANDISING', 'CHECKOUT', 'CONFIRMATION', 'AI_ASSISTANT', 'PROMOTIONS' ];
+
+/**
+ * Whether this page will run a Display auction (an automatic position of its type, or a widget with a placement for
+ * this device), without placing anything: then irios-loader.js is fetched at once, while consent is being read.
+ */
+export function pageHasDisplay() {
+	var rows = ( Array.isArray( cfg.display ) ? cfg.display : [] ).filter( function ( r ) { return forThisDevice( r.device ); } );
+	var pageType = ( cfg.page || {} ).pageType;
+	var positions = pageType === 'CATEGORY' ? CATEGORY_POSITIONS : pageType === 'PRODUCT_DETAIL' ? PRODUCT_POSITIONS : [];
+	return rows.some( function ( r ) { return positions.indexOf( r.position ) !== -1; } ) ||
+		Array.prototype.some.call( document.querySelectorAll( MANUAL_SELECTOR ), function ( widget ) {
+			return rows.some( function ( r ) { return r.tag === manualTag( widget ); } );
+		} );
+}
+
+/** Tag of a placement placed by hand: data-tag of the widget, or data-irios-display of an element. */
+export function manualTag( el ) {
+	return String( el.getAttribute( 'data-tag' ) || el.getAttribute( 'data-irios-display' ) || '' ).trim().toLowerCase();
+}
+
+/** Slots of this page: the automatic positions of its type (once) and the widgets, for this device. */
+export function displaySlots() {
+	var rows = Array.isArray( cfg.display ) ? cfg.display : [];
+	var pageType = ( cfg.page || {} ).pageType;
+	var positions = displayPlaced ? [] : pageType === 'CATEGORY' ? CATEGORY_POSITIONS : pageType === 'PRODUCT_DETAIL' ? PRODUCT_POSITIONS : [];
+	displayPlaced = true;
+	var slots = [];
+	rows.forEach( function ( row ) {
+		if ( positions.indexOf( row.position ) === -1 || ! forThisDevice( row.device ) ) {
+			return;
+		}
+		var target = positionTarget( row.position );
+		if ( target ) {
+			var slot = displaySlot( row );
+			target.parent.insertBefore( slot, target.before );
+			slots.push( slot );
+		}
+	} );
+	// Placed by hand: the placement of their tag
+	Array.prototype.forEach.call( document.querySelectorAll( MANUAL_SELECTOR ), function ( widget ) {
+		if ( widget.hasAttribute( 'data-irios-rendered' ) ) {
+			return;
+		}
+		widget.setAttribute( 'data-irios-rendered', '1' );
+		var row = rows.find( function ( r ) { return r.tag === manualTag( widget ); } );
+		if ( ! row || ! forThisDevice( row.device ) ) {
+			return;
+		}
+		var slot = displaySlot( row );
+		var pageType = String( widget.getAttribute( 'data-page-type' ) || widget.getAttribute( 'data-irios-page-type' ) || '' ).trim().toUpperCase();
+		if ( PAGE_TYPES.indexOf( pageType ) !== -1 ) {
+			slot.setAttribute( 'data-page-type', pageType );
+		}
+		widget.appendChild( slot );
+		slots.push( slot );
+	} );
+	return slots;
+}
+
+/**
+ * IRIOS page context of the auction: the page type, the store's language and what that type requires (the search
+ * for SEARCH, the category path for CATEGORY and PRODUCT_DETAIL). On a page the module does not classify, the page
+ * type of a widget. null without a type, without a valid language or without what the type requires: then no ads
+ * are requested.
+ */
+export function displayContext( slots ) {
+	var page = cfg.page || {};
+	var pageType = page.pageType || '';
+	if ( ! pageType ) {
+		slots.some( function ( slot ) {
+			pageType = slot.getAttribute( 'data-page-type' ) || '';
+			return !! pageType;
+		} );
+	}
+	// irios-loader.js rejects a banner or video auction without a valid language: without one, no auction
+	var language = auctionLanguage();
+	if ( ! pageType || ! language ) {
+		return null;
+	}
+	var context = { pageType: pageType, language: language };
+	if ( pageType === 'SEARCH' ) {
+		context.searchQuery = String( page.searchQuery || '' ).trim().slice( 0, 255 );
+		return context.searchQuery ? context : null;
+	}
+	if ( pageType === 'CATEGORY' || pageType === 'PRODUCT_DETAIL' ) {
+		context.category = page.category || [];
+		return context.category.length ? context : null;
+	}
+	return context;
+}
+
+export function renderDisplay() {
+	var slots = displaySlots();
+	if ( ! slots.length ) {
+		return;
+	}
+	var context = displayContext( slots );
+	if ( ! context ) {
+		slots.forEach( function ( slot ) { slot.remove(); } );
+		return;
+	}
+	var units = {};
+	slots.forEach( function ( slot ) {
+		units[ slot.getAttribute( 'data-ad-unit' ) ] = { auth: slot.getAttribute( 'data-auth' ), type: slot.getAttribute( 'data-type' ) };
+	} );
+	loadLoader().then( function () {
+		window.__iriosPrestaShopDisplay = new window.IriosLoader( Object.assign( adUser( context.pageType ), context, {
+			adUnits: Object.keys( units ).map( function ( id ) {
+				return { id: Number( id ), auth: units[ id ].auth, type: units[ id ].type };
+			} ),
+		} ) );
+		slots.forEach( function ( slot ) {
+			var script = document.createElement( 'script' );
+			script.text = 'window.__iriosPrestaShopDisplay && window.__iriosPrestaShopDisplay.render(' + Number( slot.getAttribute( 'data-ad-unit' ) ) + ');';
+			slot.appendChild( script );
+			labelDisplay( slot );
+		} );
+	} ).catch( function () {
+		slots.forEach( function ( slot ) { slot.remove(); } );
+	} );
+}
+
+/**
+ * Label with "About this ad" above the creative, only if IRIOS returns an ad (getAds() is the same auction as
+ * render(), with the advertiser data). Without an ad the slot is removed, so it leaves no gap.
+ */
+export function labelDisplay( slot ) {
+	var loader = window.__iriosPrestaShopDisplay;
+	if ( ! loader || typeof loader.getAds !== 'function' ) {
+		return;
+	}
+	loader.getAds( Number( slot.getAttribute( 'data-ad-unit' ) ) ).then( function ( ads ) {
+		if ( ! ads || ! ads.length ) {
+			var holder = slot.closest( '.irios-banner-grid-item' );
+			if ( holder && holder === inGrid.holder ) {
+				inGrid.holder = null;
+			}
+			( holder || slot ).remove();
+			return;
+		}
+		if ( slot.querySelector( '.irios-sponsored-label' ) ) {
+			return;
+		}
+		var label = document.createElement( 'span' );
+		label.className = 'irios-sponsored-label';
+		label.textContent = ( cfg.sponsored && cfg.sponsored.label ) || cfg.sponsoredLabel || 'Sponsored';
+		label.style.cssText = 'display:block;white-space:nowrap;text-align:right;font-size:11px;opacity:0.7;margin:0 0 0.25em;box-sizing:border-box;max-width:100%;';
+		var creative = ads[ 0 ].banner || ads[ 0 ].video || {};
+		if ( Number( creative.width ) ) {
+			label.style.width = Number( creative.width ) + 'px'; // until the creative is rendered
+		}
+		label.appendChild( adInfoButton( ads[ 0 ] ) );
+		slot.insertBefore( label, slot.firstChild );
+		slot.style.margin = slot.closest( '.irios-banner-grid-item' ) ? '1em 0' : '1.5em 0';
+		fitLabelToCreative( slot, label );
+	}, function () {} );
+}
+
+/**
+ * The loader renders the creative at its own size (728×90 is 728 px wide) and does not shrink it. Where the theme
+ * leaves less room than that (a narrow product description column), the creative is scaled down to the
+ * room there is, never up, and the height it no longer takes is given back below it. The label takes the width the
+ * creative is shown at, so it sits at its top-right corner. Both follow the room when the window is resized.
+ */
+export function fitLabelToCreative( slot, label ) {
+	var box = null;
+	var fit = function () {
+		box = box || Array.prototype.find.call( slot.children, function ( el ) {
+			return el !== label && el.tagName !== 'SCRIPT' && el.offsetWidth > 0;
+		} );
+		if ( ! box ) {
+			return false;
+		}
+		// Layout sizes: a transform does not change them. scrollWidth if the theme caps the box and the ad overflows it
+		var natural = Math.max( box.offsetWidth, box.scrollWidth );
+		var room = slot.clientWidth;
+		var scale = room > 0 && natural > room ? room / natural : 1;
+		// Scaled from its left edge, from the slot's left edge: it then fills the slot exactly, whether the slot centres
+		// it (automatic positions) or not
+		box.style.alignSelf = scale < 1 ? 'flex-start' : '';
+		box.style.transformOrigin = scale < 1 ? 'top left' : '';
+		box.style.transform = scale < 1 ? 'scale(' + scale + ')' : '';
+		box.style.marginBottom = scale < 1 ? -Math.round( box.offsetHeight * ( 1 - scale ) ) + 'px' : '';
+		label.style.width = Math.round( natural * scale ) + 'px';
+		if ( window.ResizeObserver && ! slot.__iriosResize ) {
+			slot.__iriosResize = new window.ResizeObserver( fit );
+			slot.__iriosResize.observe( slot );
+			slot.__iriosResize.observe( box );
+		}
+		return true;
+	};
+	if ( fit() || ! window.MutationObserver ) {
+		return;
+	}
+	var observer = new window.MutationObserver( function () {
+		if ( fit() ) {
+			observer.disconnect();
+		}
+	} );
+	observer.observe( slot, { childList: true, subtree: true } );
+	window.setTimeout( function () { observer.disconnect(); }, 10000 );
+}
+
+
+/**
+ * Filters and sorting (ps_facetedsearch) redraw the listing of a category: the banner inside the grid goes back after
+ * its product, already rendered (no new auction).
+ */
+export function restoreInGrid() {
+	var holder = inGrid.holder;
+	if ( holder && ! document.body.contains( holder ) && ! inGridTarget( holder ) ) {
+		inGrid.holder = null; // fewer products now: it comes back with the next redraw that has enough
+	}
+}
+
+onPrestaShop( 'updateProductList', function () {
+	window.setTimeout( restoreInGrid, 0 );
+} );

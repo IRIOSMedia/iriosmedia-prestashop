@@ -1,0 +1,39 @@
+name: Release
+
+# A tag x.y.z (without "v") publishes the release: the same tests as CI, the module zip, and the CHANGELOG section of
+# that version as its notes. Without a CHANGELOG section there is no release.
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release notes from CHANGELOG.md
+        run: bin/release-notes.sh "${GITHUB_REF_NAME}" > release-notes.md
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          tools: composer:v2
+      - name: PHP unit tests
+        run: |
+          composer update --no-interaction --no-progress
+          vendor/bin/phpunit
+      - name: Module zip
+        run: bin/package.sh "${GITHUB_REF_NAME}"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" "dist/iriosmedia-${GITHUB_REF_NAME}.zip" --title "${GITHUB_REF_NAME}" --notes-file release-notes.md

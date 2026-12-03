@@ -1,0 +1,14 @@
+{
+    "name": "iriosmedia/prestashop-module",
+    "description": "IRIOS Media for PrestaShop: shopper events, Sponsored Products, display (image and video) and push notifications from the IRIOS Media retail media network.",
+    "type": "prestashop-module",
+    "license": "GPL-2.0-or-later",
+    "homepage": "https://github.com/IRIOSMedia/iriosmedia-prestashop",
+    "require": {
+        "php": ">=7.2.5",
+        "giggsey/libphonenumber-for-php-lite": "^8.13 || ^9.0"
+    },
+    "config": {
+        "platform-check": false
+    }
+}

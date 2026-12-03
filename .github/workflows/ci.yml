@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  js:
+    name: Storefront and back office JS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The committed irios.js is the one built from js/src
+        run: |
+          npm run build:js
+          git diff --exit-code iriosmedia/views/js/irios.js
+      - run: npm test
+
+  php:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ["7.4", "8.1", "8.5"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
+      - name: Syntax of every file of the module
+        run: find iriosmedia -name '*.php' -not -path 'iriosmedia/vendor/*' -print0 | xargs -0 -n1 php -l
+      - name: Unit tests
+        run: |
+          composer update --no-interaction --no-progress
+          vendor/bin/phpunit
+
+  php72:
+    name: PHP 7.2 syntax (PrestaShop 8.1)
+    runs-on: ubuntu-latest
+    container: php:7.2-cli
+    steps:
+      - uses: actions/checkout@v4
+      - run: find iriosmedia -name '*.php' -not -path 'iriosmedia/vendor/*' -print0 | xargs -0 -n1 php -l
+
+  package:
+    name: Module zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          tools: composer:v2
+      - run: bin/package.sh 0.0.0-ci
+      - run: unzip -l dist/iriosmedia-0.0.0-ci.zip | grep -q 'iriosmedia/iriosmedia.php'
