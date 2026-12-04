@@ -8,6 +8,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="${1:-$(git describe --tags --abbrev=0 2>/dev/null || echo 0.0.0-dev)}"
 VERSION="${VERSION#v}"
+for tool in rsync zip; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "$tool is not installed (on Ubuntu: sudo apt install $tool)" >&2; exit 1; }
+done
 OUT="dist/iriosmedia-$VERSION.zip"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -29,7 +32,9 @@ grep -q "\$this->version = '$VERSION';" "$TMP/iriosmedia/iriosmedia.php" || { ec
 # only uses the library on PHP 8 (Identity::e164)
 COMPOSER="composer"
 if ! command -v composer >/dev/null 2>&1; then
-    COMPOSER="docker run --rm -v $TMP/iriosmedia:/app -w /app composer:2"
+    # As the current user: run as root, Composer would leave vendor/ owned by root, which this script then cannot write
+    # to (the index.php files) nor delete
+    COMPOSER="docker run --rm --user $(id -u):$(id -g) -v $TMP/iriosmedia:/app -w /app composer:2"
 fi
 (
     cd "$TMP/iriosmedia"
