@@ -31,6 +31,9 @@ JS;
      */
     const SERVICE_WORKER_PATH = 'irios-sw';
 
+    /** The push service worker's code, in the module folder; served by controllers/front/sw.php. */
+    const SERVICE_WORKER_FILE = 'views/js/irios-sw.js';
+
     /** @var \Context */
     private $context;
 
