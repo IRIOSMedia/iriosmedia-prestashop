@@ -1284,6 +1284,19 @@
       return false;
     }
   }
+  function autocompleteItem(row) {
+    var $ = window.jQuery;
+    return $ && row ? $(row).data("ui-autocomplete-item") : null;
+  }
+  function linkAutocompleteRows() {
+    Array.prototype.forEach.call(document.querySelectorAll(".ui-autocomplete .ui-menu-item a:not([href])"), function(a) {
+      var item = autocompleteItem(a.closest(".ui-menu-item"));
+      var url = item && (item.url || item.link);
+      if (url) {
+        a.setAttribute("href", url);
+      }
+    });
+  }
   function itemOf(container, el) {
     while (el && el.parentElement !== container) {
       el = el.parentElement;
@@ -1327,6 +1340,15 @@
     if (price) {
       price.innerHTML = card.priceHtml || "";
     }
+    var item = autocompleteItem(template);
+    if (item) {
+      window.jQuery(row).data("ui-autocomplete-item", Object.assign({}, item, {
+        url: card.link,
+        link: card.link,
+        canonical_url: card.link,
+        name: card.title
+      }));
+    }
     return row;
   }
   document.addEventListener("input", function(e) {
@@ -1352,6 +1374,7 @@
       return;
     }
     var form = input.closest("form") || document;
+    linkAutocompleteRows();
     var links = Array.prototype.filter.call(document.querySelectorAll("a[href]"), function(a) {
       return isProductLink(a) && a.offsetParent !== null && !a.closest(".irios-sponsored, [data-irios-ads]") && (form.contains(a) || a.closest(LIVE_DROPDOWN));
     });

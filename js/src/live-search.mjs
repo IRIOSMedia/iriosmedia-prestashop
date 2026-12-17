@@ -55,6 +55,26 @@ export function isProductLink( a ) {
 	}
 }
 
+/** The product of a jQuery UI autocomplete row (Classic's ps_searchbar keeps it in the row's jQuery data). */
+export function autocompleteItem( row ) {
+	var $ = window.jQuery;
+	return $ && row ? $( row ).data( 'ui-autocomplete-item' ) : null;
+}
+
+/**
+ * Classic's ps_searchbar renders its rows as links without href and opens the product from the row's jQuery data: the
+ * rows get the href of their product, so that they are found like any other product link.
+ */
+export function linkAutocompleteRows() {
+	Array.prototype.forEach.call( document.querySelectorAll( '.ui-autocomplete .ui-menu-item a:not([href])' ), function ( a ) {
+		var item = autocompleteItem( a.closest( '.ui-menu-item' ) );
+		var url = item && ( item.url || item.link );
+		if ( url ) {
+			a.setAttribute( 'href', url );
+		}
+	} );
+}
+
 export function itemOf( container, el ) {
 	while ( el && el.parentElement !== container ) {
 		el = el.parentElement;
@@ -101,6 +121,13 @@ export function cloneRow( template, templateUrl, card ) {
 	if ( price ) {
 		price.innerHTML = card.priceHtml || ''; // never the cloned row's price
 	}
+	// A jQuery UI row opens the product in its jQuery data when chosen, and a copy has no data: it gets the ad's product
+	var item = autocompleteItem( template );
+	if ( item ) {
+		window.jQuery( row ).data( 'ui-autocomplete-item', Object.assign( {}, item, {
+			url: card.link, link: card.link, canonical_url: card.link, name: card.title,
+		} ) );
+	}
 	return row;
 }
 
@@ -127,7 +154,8 @@ export function scanLiveSearch() {
 		return;
 	}
 	var form = input.closest( 'form' ) || document;
-	var links = Array.prototype.filter.call( document.querySelectorAll( 'a[href]' ), function ( a ) {
+	linkAutocompleteRows();
+	var links =Array.prototype.filter.call( document.querySelectorAll( 'a[href]' ), function ( a ) {
 		return isProductLink( a ) && a.offsetParent !== null && ! a.closest( '.irios-sponsored, [data-irios-ads]' ) &&
 			( form.contains( a ) || a.closest( LIVE_DROPDOWN ) );
 	} );

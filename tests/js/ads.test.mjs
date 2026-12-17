@@ -116,4 +116,49 @@ describe("live search (Classic's ps_searchbar)", () => {
     expect(page.auctions.find((a) => a.pageType === "SEARCH_BAR")).toMatchObject({ searchQuery: "shirt" });
     delete window.HTMLElement.prototype.offsetParent;
   });
+
+  it("rows without href (PrestaShop 9's ps_searchbar keeps the product in the row's jQuery data)", async () => {
+    const data = new WeakMap();
+    // The part of jQuery's .data() the module uses
+    window.jQuery = (el) => ({
+      data(key, value) {
+        const all = data.get(el) || {};
+        if (value === undefined) {
+          return all[key];
+        }
+        data.set(el, { ...all, [key]: value });
+        return this;
+      },
+    });
+    const page = storefront({
+      config: { sponsored },
+      body: "",
+      ads: (r) => (r.pageType === "SEARCH_BAR" ? [productAd(10, "7")] : []),
+      cards: (url) => ({ cards: [{ id: url.searchParams.get("ids"), productId: 7, link: "http://localhost:3000/7-sponsored.html", title: "Sponsored mug", image: "", priceHtml: "" }], html: "" }),
+    });
+    await settle();
+    const input = document.createElement("div");
+    input.innerHTML = classicSearchBar([]);
+    document.body.appendChild(input);
+    const field = document.querySelector('input[name="s"]');
+    field.value = "mug";
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await settle(300);
+    const list = document.querySelector(".ui-autocomplete");
+    list.innerHTML = [1, 2].map((id) => `<li class="ui-menu-item"><a class="ui-corner-all" tabindex="-1"><img class="autocomplete-thumbnail" src=""><span class="product">Mug ${id}</span></a></li>`).join("");
+    Array.prototype.forEach.call(list.children, (li, i) => window.jQuery(li).data("ui-autocomplete-item", { url: `http://localhost:3000/${i + 1}-mug-${i + 1}.html`, name: `Mug ${i + 1}` }));
+    // jsdom has no layout: every link counts as visible
+    Object.defineProperty(window.HTMLElement.prototype, "offsetParent", { configurable: true, get() { return this.parentNode; } });
+    await settle(200);
+    const first = list.firstElementChild;
+    expect(first.classList.contains("irios-sponsored")).toBe(true);
+    expect(first.querySelector("a").getAttribute("href")).toBe("http://localhost:3000/7-sponsored.html");
+    expect(first.textContent).toContain("Sponsored mug");
+    // Chosen with the keyboard or the mouse, ps_searchbar opens the url of the row's data: the ad's
+    expect(window.jQuery(first).data("ui-autocomplete-item")).toMatchObject({ url: "http://localhost:3000/7-sponsored.html", name: "Sponsored mug" });
+    expect(list.children[1].querySelector("a").getAttribute("href")).toBe("http://localhost:3000/1-mug-1.html");
+    expect(page.auctions.find((a) => a.pageType === "SEARCH_BAR")).toMatchObject({ searchQuery: "mug" });
+    delete window.HTMLElement.prototype.offsetParent;
+    delete window.jQuery;
+  });
 });
