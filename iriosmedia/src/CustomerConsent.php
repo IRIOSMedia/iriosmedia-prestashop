@@ -34,6 +34,17 @@ class CustomerConsent
         return $value === false || $value === null ? null : (bool) $value;
     }
 
+    /** Whether the customer's last answer is a "no" given by withdrawing consent (not by an order without consent). */
+    public static function withdrawn(int $idCustomer): bool
+    {
+        $row = \Db::getInstance()->getRow(
+            'SELECT `consent`, `source` FROM `' . _DB_PREFIX_ . Tables::CUSTOMER . '` WHERE `id_customer` = '
+            . (int) $idCustomer
+        );
+
+        return is_array($row) && !(bool) $row['consent'] && $row['source'] === self::SOURCE_REVOCATION;
+    }
+
     /** Keeps the customer's answer; nothing is written when it is the one already kept. */
     public static function remember(int $idCustomer, bool $consent, string $source): void
     {

@@ -36,13 +36,17 @@ class Revocations
             return false; // nobody to erase
         }
         $answeredNo = $idCustomer !== null && CustomerConsent::answer($idCustomer) === false;
+        // The customer's erasure was already asked for when they withdrew: saying no again asks for nothing new about
+        // them (RET-3). It happens when another tab that still had the old consent learns of the "no": its request has
+        // no browser id any more, the first one cleared the cookie
+        $customerErased = $idCustomer !== null && CustomerConsent::withdrawn($idCustomer);
         if ($idCustomer !== null) {
             CustomerConsent::remember($idCustomer, false, CustomerConsent::SOURCE_REVOCATION);
         }
         $now = Dates::now(Dates::shopTimezone());
         // A new consent gives a new browser id (the old cookie is cleared) and makes the customer's answer "yes" again
         if ($idCustomer === null || $answeredNo) {
-            $recorded = self::recorded($idShop, $idCustomer, $browserId);
+            $recorded = self::recorded($idShop, $idCustomer, $browserId, $customerErased && $browserId === null);
             if ($recorded !== null) {
                 \Db::getInstance()->update(
                     Tables::REVOCATION,
@@ -52,6 +56,12 @@ class Revocations
 
                 return false;
             }
+        }
+        if ($customerErased) {
+            if ($browserId === null) {
+                return false; // nothing left to erase
+            }
+            $uids = []; // only the browser: a cookie set after the customer's withdrawal
         }
         $row = [
             'id_shop' => (int) $idShop,
@@ -97,14 +107,15 @@ class Revocations
         return $uids;
     }
 
-    /** The id of the same withdrawal already recorded, or null. */
-    private static function recorded(int $idShop, ?int $idCustomer, ?string $browserId): ?int
+    /** The id of the same withdrawal already recorded (anyBrowser: the customer's, whatever its browser), or null. */
+    private static function recorded(int $idShop, ?int $idCustomer, ?string $browserId, bool $anyBrowser = false): ?int
     {
+        $browser = $browserId === null ? '`browser_id` IS NULL' : '`browser_id` = \'' . pSQL($browserId) . '\'';
         $id = \Db::getInstance()->getValue(
             'SELECT `id_revocation` FROM `' . _DB_PREFIX_ . Tables::REVOCATION . '`'
             . ' WHERE `id_shop` = ' . (int) $idShop
             . ' AND ' . ($idCustomer === null ? '`id_customer` IS NULL' : '`id_customer` = ' . (int) $idCustomer)
-            . ' AND ' . ($browserId === null ? '`browser_id` IS NULL' : '`browser_id` = \'' . pSQL($browserId) . '\'')
+            . ($anyBrowser ? '' : ' AND ' . $browser)
             . ' ORDER BY `id_revocation` DESC'
         );
 
