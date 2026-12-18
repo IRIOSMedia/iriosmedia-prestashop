@@ -40,6 +40,9 @@ jobs:
           coverage: none
       - name: Syntax of every file of the module
         run: find iriosmedia -name '*.php' -not -path 'iriosmedia/vendor/*' -print0 | xargs -0 -n1 php -l
+      - name: Without libphonenumber on PHP 7 (it needs PHP 8; the module only converts international phones there)
+        if: startsWith(matrix.php, '7.')
+        run: composer remove --no-update --no-interaction giggsey/libphonenumber-for-php-lite
       - name: Unit tests
         run: |
           composer update --no-interaction --no-progress
