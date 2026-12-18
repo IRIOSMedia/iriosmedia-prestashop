@@ -3,7 +3,7 @@
 Every version of the IRIOS Media module for PrestaShop. Each one says whether anything has to be done when updating;
 when nothing is said, uploading the new zip is enough.
 
-## Unreleased
+## 1.0.0 - 2026-12-18
 
 First version of the module.
 
@@ -13,7 +13,12 @@ First version of the module.
   with the shopper's consent, and never from pages of sensitive categories.
 - Consent from Google Consent Mode v2 (the default: works with the cookie modules that set it), from an external
   consent platform (`window.IriosPrestaShop.setConsent(true | false)`) or always granted. Withdrawing consent erases
-  the shopper in IRIOS Media.
+  the shopper in IRIOS Media. With Google Consent Mode v2, a page stores the shopper's answer only when the banner
+  gives a new one, and follows the answer another tab of the same browser stored, so two open tabs with different
+  answers never undo each other.
+- A registered customer who had said yes and then buys without consent, for example from another browser where they
+  never accepted the cookies, withdraws it: the module records a withdrawal of that customer, so IRIOS Media erases
+  them.
 - Sponsored Products in the search results, with the theme's own product card, and in the search bar's dropdown.
 - Display (image and video) in the automatic positions of categories and product pages, and placed by hand with
   `{widget name='iriosmedia' tag='…'}` or `<div data-irios-display="…"></div>`.
