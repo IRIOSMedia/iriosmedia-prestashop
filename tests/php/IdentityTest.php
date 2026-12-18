@@ -24,10 +24,20 @@ class IdentityTest extends TestCase
 
     public function testE164WithTheCountryOfTheAddress(): void
     {
+        if (PHP_VERSION_ID < 80000) {
+            $this->markTestSkipped('libphonenumber needs PHP 8: on PHP 7 only the international format is converted');
+        }
         $this->assertSame('+34600111222', Identity::e164('600 11 12 22', 'ES'));
         $this->assertSame('+33612345678', Identity::e164('06 12 34 56 78', 'fr'));
         $this->assertNull(Identity::e164('123', 'ES'));
         $this->assertNull(Identity::e164('', 'ES'));
+    }
+
+    public function testE164InTheInternationalFormatOnEveryPhpVersion(): void
+    {
+        $this->assertSame('+34600111222', Identity::e164('+34 600 11 12 22', 'ES'));
+        $this->assertSame('+34600111222', Identity::e164('0034 600 11 12 22', 'ES'));
+        $this->assertNull(Identity::e164('+34 12', 'ES'));
     }
 
     public function testKeyedForTheSyncApiWithTheBrowserId(): void
