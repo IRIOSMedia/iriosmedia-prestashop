@@ -1196,17 +1196,19 @@
   function readConsentMode() {
     var layer = window.dataLayer;
     if (!Array.isArray(layer)) {
-      return;
+      return false;
     }
     if (layer !== gcm.layer) {
       gcm.layer = layer;
       gcm.read = 0;
     }
+    var read = false;
     for (; gcm.read < layer.length; gcm.read++) {
       var command = consentCommand(layer[gcm.read]);
       if (!command) {
         continue;
       }
+      read = true;
       SIGNALS.forEach(function(signal) {
         var value = command[1][signal];
         if (value !== "granted" && value !== "denied") {
@@ -1220,6 +1222,7 @@
         }
       });
     }
+    return read;
   }
   function consentModeAnswer() {
     var merged = {};
@@ -1232,7 +1235,9 @@
     return merged.ad_storage === "granted" && merged.ad_user_data !== "denied" && merged.ad_personalization !== "denied";
   }
   function applyConsentMode() {
-    readConsentMode();
+    if (!readConsentMode()) {
+      return false;
+    }
     var answer = consentModeAnswer();
     if (answer === null || !gcm.updated && (answer === false || storedConsent() !== null)) {
       return false;
@@ -1241,11 +1246,16 @@
   }
   if (cfg && cfg.consentMode === "google_consent_mode") {
     window.setInterval(function() {
-      if (applyConsentMode()) {
+      var changed = applyConsentMode();
+      var stored2 = storedConsent();
+      var elsewhere = seen !== void 0 && stored2 !== seen;
+      seen = stored2;
+      if (changed || elsewhere) {
         refresh();
       }
     }, 1e3);
   }
+  var seen;
 
   // js/src/live-search.mjs
   var live = { ads: {}, typedInput: null, timer: null, prefetch: null };

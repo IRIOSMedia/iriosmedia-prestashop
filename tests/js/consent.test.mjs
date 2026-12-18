@@ -121,6 +121,28 @@ describe("Google Consent Mode v2 (default mode)", () => {
     expect(document.cookie).not.toContain("irs1P");
   });
 
+  it("an answer another tab stored is never overwritten with this page's older one: this page follows it", async () => {
+    let consent = true;
+    const page = storefront({
+      config: mode,
+      context: () => ({ consent, uids: [], events: [] }),
+      before: (w) => gtag(w, "consent", "update", { ad_storage: "granted", ad_user_data: "granted", ad_personalization: "granted" }),
+    });
+    await settle(1100);
+    expect(document.cookie).toContain("irios_consent=1");
+    const asked = page.requests.length;
+    // Another tab of the same browser: the shopper rejected there (the cookie is shared)
+    consent = false;
+    document.cookie = "irios_consent=0; path=/";
+    await settle(2100);
+    expect(document.cookie).toContain("irios_consent=0");
+    expect(page.requests.length).toBe(asked + 1);
+    expect(window.IriosPrestaShop._internal.state.consent).toBe(false);
+    await settle(1100);
+    expect(document.cookie).toContain("irios_consent=0");
+    expect(page.requests.length).toBe(asked + 1);
+  });
+
   it("a default that grants (a store outside the EU) is a yes when there is no answer yet", async () => {
     storefront({ config: mode, before: (w) => gtag(w, "consent", "default", { ad_storage: "granted" }) });
     await settle();
