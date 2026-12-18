@@ -181,6 +181,10 @@ Media to erase that browser and, if the shopper was logged in, that customer. A 
 becomes "no", so they are not sent to IRIOS Media anymore. The store keeps withdrawals for 90 days only: they are a
 mailbox for the sync service, not an archive.
 
+A registered customer who had said yes and then buys without consent, for example from another browser where they
+never accepted the cookies, withdraws it too: the order is sent without identifiers and the store records a withdrawal
+of that customer, so that IRIOS Media erases them.
+
 ## Page type
 
 Every ad request says what kind of page it comes from. The module sets it from the page:
@@ -374,7 +378,7 @@ Lists are ordered by update time and paginated with `next_cursor`. Dates are in 
 
 A customer's latest answer is the most recent of these: consent given on the storefront while logged in, consent
 withdrawn, or the answer at each order. For a customer with none of these yet, the consent of their most recent order
-counts. Buying without consent counts as a "no". A customer does not need to buy anything to be sent: one who
+counts. Buying without consent counts as a "no" (after a "yes", it is a withdrawal). A customer does not need to buy anything to be sent: one who
 registers and accepts the cookies is sent at the next read of the sync service.
 
 **Amounts of an order.** In the order currency, with two decimals. IRIOS Media wants the amounts without tax and all

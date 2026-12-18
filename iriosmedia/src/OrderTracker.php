@@ -10,8 +10,8 @@ namespace IriosMedia\PrestaShop;
 /**
  * A new order (hook actionValidateOrder). The module never sends the purchase (REP-2): it keeps the shopper's answer
  * and, only with consent, the IRIOS browser id on the order (PRI-9), makes that answer the customer's last one (CON-1:
- * buying without consent counts as a "no") and tells the sync service which products changed stock (DAT-7). Never
- * breaks the checkout.
+ * buying without consent counts as a "no"; after a "yes" it is a withdrawal, RET-3) and tells the sync service which
+ * products changed stock (DAT-7). Never breaks the checkout.
  */
 class OrderTracker
 {
@@ -23,9 +23,21 @@ class OrderTracker
                 return;
             }
             list($consent, $browserId) = self::attribution($order, $settings);
-            OrderAttribution::save((int) $order->id, $consent, $browserId);
             $customer = new \Customer((int) $order->id_customer);
-            if (\Validate::isLoadedObject($customer) && !$customer->is_guest) {
+            $registered = \Validate::isLoadedObject($customer) && !$customer->is_guest;
+            // Read before this order is saved: with no answer of their own, the customer counts with their last order
+            $withdraws = $registered && !$consent && CustomerConsent::given((int) $customer->id);
+            OrderAttribution::save((int) $order->id, $consent, $browserId);
+            if ($withdraws) {
+                // The customer was sent to IRIOS Media with their "yes": a "no" now asks IRIOS Media to erase them, as
+                // withdrawing consent on the storefront does (RET-3). No browser id: without consent there is none
+                Revocations::record(
+                    (int) $order->id_shop,
+                    (int) $customer->id,
+                    Identity::keyed(CustomerUids::of($customer)),
+                    null
+                );
+            } elseif ($registered) {
                 CustomerConsent::remember((int) $customer->id, $consent, CustomerConsent::SOURCE_ORDER);
             }
         } catch (\Throwable $e) {
